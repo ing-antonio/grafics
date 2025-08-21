@@ -1,0 +1,97 @@
+import pandas as pd
+
+def procesar_csv(nombre_archivo_entrada, nombre_archivo_salida):
+    try:
+        df = pd.read_csv(nombre_archivo_entrada)
+        print(df.head())
+        df.info()
+        print(df.describe(include='all'))
+
+        df['nombre_sec'] = df['nombre_sec'].fillna('Sin Sector')
+
+        df = df[~df['nombre_sec'].str.contains('Sin Sector')]
+
+        columnas_a_quitar = ['numero','idci','fiscalia','agencia','unidad_investigacion','fecha_hecho','delito','colonia_hecho_fuente','calle_hecho1','calle_hecho2','alcaldia_hecho_fuente', 'cthecho', 'latitud', 'longitud', 'competencia','geometry','nomenclatu','cveut','cuadrantes_descartados','colonias_descartadas','sectores_descartados','colonia_hecho','geometry_cuadrantes','geometry_colonias','alcaldia_hecho_colonia']
+
+        for col in columnas_a_quitar:
+            if col in df.columns:
+                df.drop(columns=col, inplace=True)
+                print(f" Columna '{col}' eliminada.")
+            else:
+                print(f" La columna '{col}' no existe en el DataFrame.")
+
+        texto_a_eliminar_1 = 'Delito de bajo impacto'
+        texto_a_eliminar_2 = 'Robo a pasajero a bordo del metro sin violencia'
+        texto_a_eliminar_3 = 'Robo a transeúnte en vía pública sin violencia'
+        texto_a_eliminar_4 = 'Violación'
+
+        mask = df['categoria_delito'].str.contains(texto_a_eliminar_1)
+        df = df[~mask]
+        mask1 = df['categoria_delito'].str.contains(texto_a_eliminar_2)
+        df = df[~mask1]
+        mask2 = df['categoria_delito'].str.contains(texto_a_eliminar_3)
+        df = df[~mask2]
+        mask3 = df['categoria_delito'].str.contains(texto_a_eliminar_4)
+        df = df[~mask3]
+        df['fecha_inicio'] = df['fecha_inicio'].str[:10]
+        df['fecha_inicio'] = pd.to_datetime(df['fecha_inicio'])
+
+        rango_fechas = [
+            (pd.to_datetime('2024-01-01'), pd.to_datetime('2024-03-31'), 'primera'),
+            (pd.to_datetime('2024-04-01'), pd.to_datetime('2024-06-30'), 'segunda')
+        ]
+
+        df['evaluacion'] = None
+        for inicio, fin, evaluacion in rango_fechas:
+            df.loc[(df['fecha_inicio'] >= inicio) & (df['fecha_inicio'] <= fin), 'evaluacion'] = evaluacion
+
+        df.dropna(subset=['evaluacion'], inplace=True)
+
+        delito_counts = df.groupby(['nombre_sec', 'evaluacion', 'categoria_delito']).size().reset_index(name='total')
+
+        total_counts = df.groupby(['nombre_sec', 'evaluacion']).size().reset_index(name='total_delitos')
+
+        final_df = pd.merge(delito_counts, total_counts, on=['nombre_sec', 'evaluacion'])
+
+        df_primera = final_df[final_df['evaluacion'] == 'primera'].copy()
+        df_segunda = final_df[final_df['evaluacion'] == 'segunda'].copy()
+
+        df_primera['total_delitos'] = pd.to_numeric(df_primera['total_delitos'])
+        df_segunda['total_delitos'] = pd.to_numeric(df_segunda['total_delitos'])
+
+        pivot_df = pd.merge(df_primera[['nombre_sec', 'total_delitos']],
+                            df_segunda[['nombre_sec', 'total_delitos']],
+                            on='nombre_sec',
+                            suffixes=('_primera', '_segunda'))
+
+        pivot_df['variacion_porcentual'] = round(((pivot_df['total_delitos_segunda'] - pivot_df['total_delitos_primera']) / pivot_df['total_delitos_primera']) * 100, 2)
+
+        pivot_df['eficiencia'] = (pivot_df['total_delitos_primera'] - pivot_df['total_delitos_segunda']) / pivot_df['total_delitos_primera']
+
+        pivot_df['eficiencia'] = pivot_df['eficiencia'].round(decimals=2)
+
+        pivot_df = pivot_df.sort_values(by='eficiencia', ascending=False)
+
+        pivot_df = pivot_df.drop_duplicates()
+
+        otras_columnas_a_quitar = ['eficiencia']
+
+        for col in otras_columnas_a_quitar:
+            if col in pivot_df.columns:
+                pivot_df.drop(columns=col, inplace=True)
+                print(f" Columna '{col}' eliminada.")
+            else:
+                print(f" La columna '{col}' no existe en el DataFrame.")
+
+        pivot_df.to_csv(nombre_archivo_salida, index=False)
+
+    except FileNotFoundError:
+        print(f"Error: El archivo '{nombre_archivo_entrada}' no se encontró.")
+    except Exception as e:
+        print(f"Ocurrió un error inesperado: {e}")
+
+nombre_entrada = '../datos/carpetas.csv'
+nombre_salida = '../datos/carpetas_procesadas_por_sector_con_variacion_y_eficiencia.csv'
+
+if __name__ == "__main__":
+    procesar_csv(nombre_entrada, nombre_salida)
